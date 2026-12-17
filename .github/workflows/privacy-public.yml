@@ -1,0 +1,71 @@
+name: Control de privacidad pública
+on:
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  privacidad:
+    environment: privacy-audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Validar referencias prohibidas sin revelar datos
+        env:
+          PG_PRIVACY_FORBIDDEN_PATTERNS: ${{ secrets.PG_PRIVACY_FORBIDDEN_PATTERNS }}
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import html, json, os, subprocess, sys, unicodedata
+          from pathlib import Path
+          from urllib.parse import unquote_plus
+
+          def normalize(value):
+              for _ in range(2):
+                  value = html.unescape(unquote_plus(value))
+              value = unicodedata.normalize("NFKD", value.casefold())
+              return "".join(c for c in value if c.isalnum())
+
+          # Synthetic check: never use real sensitive data in source or logs.
+          assert normalize("Calle Ficticia%20N%C2%B0%20123") == normalize("CALLE FICTICIA N 123")
+          assert normalize("Cállé   Ficticia") == normalize("calle ficticia")
+          try:
+              raw = json.loads(os.environ.get("PG_PRIVACY_FORBIDDEN_PATTERNS", ""))
+              if not isinstance(raw, list) or not raw or any(not isinstance(v, str) for v in raw):
+                  raise ValueError()
+              patterns = {normalize(v) for v in raw}
+              if any(len(v) < 8 for v in patterns):
+                  raise ValueError()
+          except (ValueError, TypeError):
+              sys.exit("BLOQUEADO: secreto de privacidad ausente o inválido; no se realizó la validación real.")
+
+          files = subprocess.check_output(["git", "ls-files", "-z"]).split(b"\x00")
+          checked = skipped = hits = 0
+          for item in filter(None, files):
+              path = Path(os.fsdecode(item))
+              if any(p in normalize(str(path)) for p in patterns):
+                  hits += 1
+              if path.is_symlink() or not path.is_file():
+                  skipped += 1
+                  continue
+              try:
+                  data = path.read_bytes()
+                  if b"\x00" in data:
+                      skipped += 1
+                      continue
+                  value = data.decode("utf-8")
+              except (OSError, UnicodeError):
+                  skipped += 1
+                  continue
+              checked += 1
+              if any(p in normalize(value) for p in patterns):
+                  hits += 1
+          print(f"Archivos de texto revisados: {checked}; no inspeccionados: {skipped}.")
+          if hits:
+              sys.exit("BLOQUEADO: se detectaron referencias protegidas. Revisar en entorno privado.")
+          print("Sin coincidencias en archivos de texto versionados. No cubre historial, binarios, datos externos ni contenido dinámico.")
+          PY

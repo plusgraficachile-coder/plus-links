@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 
 const WHATSAPP_URL =
-  'https://wa.me/56967240923?text=Hola%2C%20me%20comunico%20desde%20el%20hub%20de%20Plus%20Gr%C3%A1fica.%20Quisiera%20cotizar.';
+  `https://wa.me/56967240923?text=${encodeURIComponent('Hola, quisiera realizar una consulta comercial desde links.plusgrafica.cl.')}`;
 
 const TRACKING_KEYS = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content'] as const;
 
